@@ -1,0 +1,150 @@
+from dataclasses import replace
+
+import pytest
+
+from backend.app.rules import GROUPS, Day, Duty, Session, Slot, Subject
+from backend.app.scheduling_api import CurriculumEntry, PlanRequest
+from backend.app.timetable_pdf import PdfRequest, PdfTarget, export_pdf
+from backend.app.timetable_review import ManualRelation, ReviewRequest, review
+
+A, B = "1.ºA", "1.ºB"
+S1, S2, S3, S4, S5 = (Slot(Day.MONDAY, n) for n in range(1, 6))
+NEXT = Slot(Day.TUESDAY, 1)
+
+
+def entry(group, subject, sessions=1):
+    return CurriculumEntry(group=group, subject=subject, sessions_required=sessions)
+
+
+def lesson(id, slot, *, group=A, teacher="ana", subject=Subject.LENGUA):
+    return Session(id, subject, group, teacher, slot)
+
+
+def scenario(*assignments, curriculum=None, **kwargs):
+    return ReviewRequest(
+        plan=PlanRequest(
+            period="octmay",
+            teachers={
+                "ana": {"subjects": ["Lengua", "Valenciano"], "courses": [1]},
+                "bea": {"subjects": ["Lengua", "Valenciano"], "courses": [1]},
+                "baja": {"enabled": False, "courses": [1]},
+            },
+            curriculum=curriculum if curriculum is not None else [entry(A, Subject.LENGUA)],
+            **kwargs,
+        ),
+        assignments=assignments or (lesson("lang", S4),),
+    )
+
+
+def edit(request, action, id="lang", **kwargs):
+    return review(request.model_copy(update={"action": action, "session_id": id, **kwargs}))
+
+
+def test_move_recomputes_minutes_parallel_gap_and_score_and_warns():
+    request = scenario(lesson("lang", S4), lesson("other", S5, group=B),
+                       curriculum=[entry(group, Subject.LENGUA) for group in (A, B)])
+    result = edit(request, "move", target=S1)
+    assert not result["issues"]
+    assert result["assignments"][0].slot == S1
+    assert request.assignments[0].slot == S4
+    assert result["metrics"].max_parallel_gap_minutes == 15
+    assert result["score"][0] == 345
+    assert result["curriculum_minutes"][0]["scheduled_minutes"] == 45
+    assert any("entre 1.º A/B/C pasa de 0 a 15 minutos" in item.detail for item in result["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("group", "teacher", "code"),
+    [(A, "bea", "group_overlap"), (B, "ana", "teacher_overlap")],
+)
+def test_invalid_move_rejects_collisions(group, teacher, code):
+    other = lesson("other", S1, group=group, teacher=teacher, subject=Subject.VALENCIANO)
+    request = scenario(lesson("lang", S4), other, curriculum=[
+        entry(A, Subject.LENGUA), entry(group, Subject.VALENCIANO),
+    ])
+    result = edit(request, "move", target=S1)
+    assert "assignments" not in result
+    assert code in {issue.code for issue in result["issues"]}
+
+
+def test_swap_changes_both_sessions_atomically():
+    request = scenario(
+        lesson("lang", S4), lesson("val", S1, subject=Subject.VALENCIANO),
+        curriculum=[entry(A, Subject.LENGUA), entry(A, Subject.VALENCIANO)],
+    )
+    result = edit(request, "swap", other_id="val")
+    assert [row.slot for row in result["assignments"]] == [S1, S4]
+
+
+def test_explicit_lock_and_manual_relation_are_fixed():
+    fixed = lesson("lang", S4)
+    for request in (
+        scenario(fixed, locked_sessions=[fixed]),
+        scenario(fixed).model_copy(update={
+            "manual_relations": (ManualRelation(group=A, subject=Subject.LENGUA),),
+        }),
+    ):
+        assert review(request)["fixed_ids"] == ["lang"]
+        assert edit(request, "move", target=NEXT)["issues"][0].code == "fixed_session"
+
+
+def test_dictamen_and_fixed_coordination_remain_locked():
+    request = scenario(
+        lesson("lang", S1),
+        Session("dictamen", Duty.DICTAMEN, teacher="ana", slot=S4),
+        Session("role", Duty.ROLE, teacher="bea", slot=S5, role="coord"),
+        roles={"coord": {"teacher": "bea", "total_sessions": 1, "fixed_slots": [S5]}},
+    )
+    request = request.model_copy(update={"plan": request.plan.model_copy(update={
+        "teachers": {**request.plan.teachers, "ana": replace(request.plan.teachers["ana"], tiene_dictamen=True)},
+    })})
+    assert review(request)["fixed_ids"] == ["dictamen", "role"]
+    assert edit(request, "move", id="dictamen", target=S2)["issues"][0].code == "fixed_session"
+    assert edit(request, "swap", other_id="role")["issues"][0].code == "fixed_session"
+
+
+def test_manual_edit_still_rejects_three_sessions_on_one_day():
+    request = scenario(lesson("lang", NEXT), lesson("second", S1), lesson("third", S3),
+                       curriculum=[entry(A, Subject.LENGUA, 3)])
+    assert "daily_subject_limit" in {issue.code for issue in edit(request, "move", target=S2)["issues"]}
+
+
+def test_substitutes_list_distinguishes_support_and_excludes_disabled_and_busy_teachers():
+    support = Session("support", Duty.SUBSTITUTE, teacher="bea", slot=S4)
+    request = scenario(lesson("lang", S4), support)
+    current = review(request)
+    coverage = next(row for row in current["coverage"] if row["slot"] == S4)
+    assert coverage == {"slot": S4, "free": [], "support": ["bea"]}
+    assert current["metrics"].slots_without_substitute == 0
+
+
+def test_pending_session_returns_ranked_compatible_slots_without_applying_them():
+    meeting = Session("meeting", Duty.MEETING, teacher="ana", slot=S4)
+    request = scenario(lesson("lang", S1), meeting, sessions=[meeting])
+    pending = edit(request, "pending")
+    assert not pending["issues"]
+    assert pending["assignments"][0].slot is None
+    draft = request.model_copy(update={"assignments": pending["assignments"]})
+    choices = edit(draft, "suggest")["suggestions"]
+    assert choices and all(item["slot"] != S4 for item in choices)
+    assert [item["score"] for item in choices] == sorted(item["score"] for item in choices)
+    assert draft.assignments[0].slot is None
+    assert edit(draft, "move", target=choices[0]["slot"])["assignments"][0].slot == choices[0]["slot"]
+
+
+@pytest.mark.parametrize(
+    ("targets", "pages"),
+    [
+        ([PdfTarget(kind="group", id=A)], 1),
+        ([PdfTarget(kind="group", id=A), PdfTarget(kind="teacher", id="ana")], 2),
+        ([PdfTarget(kind="substitutes")], 5),
+        ([PdfTarget(kind="group", id=group) for group in GROUPS], 18),
+    ],
+)
+def test_pdf_is_a4_landscape_and_has_no_surplus_pages(targets, pages):
+    import re
+
+    content = export_pdf(PdfRequest(schedule=scenario(), school_year="2026–2027", targets=targets))
+    assert content.startswith(b"%PDF-")
+    assert len(re.findall(rb"/Type /Page\b", content)) == pages
+    assert re.search(rb"/MediaBox \[ 0 0 841\.\d+ 595\.\d+ \]", content)

@@ -1,14 +1,29 @@
 <!doctype html>
 <html lang="es">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>ClaustroSync</title>
-  </head>
-  <body>
-    <main>
-      <h1>ClaustroSync</h1>
-      <p>Generador de horarios escolares</p>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142734">
+  <title>ClaustroSync · Planificación escolar</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script type="module" src="/assets/js/app.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#contenido">Ir al contenido</a>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <div><strong>ClaustroSync</strong><small>Planificación escolar</small></div>
+      </div>
+      <nav id="steps" aria-label="Pasos de planificación"></nav>
+    </aside>
+    <main id="contenido" class="main" tabindex="-1">
+      <header id="topbar" class="topbar"></header>
+      <div class="workspace">
+        <div id="screen"><p role="status">Cargando la configuración…</p></div>
+        <footer id="actions" class="actions"></footer>
+      </div>
     </main>
-  </body>
+  </div>
+</body>
 </html>

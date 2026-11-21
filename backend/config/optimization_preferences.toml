@@ -1,0 +1,17 @@
+# Los niveles se comparan en orden lexicográfico.
+# Cada peso escala únicamente su propio nivel.
+parallel_target_minutes = 15
+balance_three_plus_multiplier = 2
+
+[weights]
+official_minutes_deviation = 1
+max_parallel_gap_minutes = 1
+same_day_repeats = 1
+afternoon_only_subjects = 1
+morning_afternoon_imbalance = 1
+language_doubles = 10
+math_doubles = 1
+pe_after_recess = 1
+slots_without_substitute = 1
+non_specialist_assignments = 10
+tutors_without_hour = 10
