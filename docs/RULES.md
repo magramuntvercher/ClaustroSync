@@ -133,3 +133,10 @@ El reparto automático añade un docente por relación asignatura-grupo sin cubr
 Se puede mover o intercambiar una sesión flexible si el resultado cumple las reglas duras. La revisión conserva la franja de reuniones, bloqueos, coordinaciones fijas, Dictamen y sesiones explícitamente fijadas. En el editor, las relaciones marcadas 🔒 también conservan las franjas que se generaron para ellas. Dejarlas pendientes o cambiarlas requiere revisar primero la configuración y volver a generar.
 
 La disponibilidad muestra por separado los docentes con hueco libre y los que están en REFUERZO / SUSTITUCIÓN. Ambos aportan cobertura. Los docentes de baja y quienes tengan otras actividades en esa franja quedan fuera.
+
+
+## Propuesta de reparto antes de validar
+
+La propuesta trabaja sobre las relaciones grupo-asignatura-docente. Respeta las asignaciones manuales 🔒. Para Tutoría, Lengua y Matemáticas elige al tutor del grupo. Si el tutor carece de disponibilidad, la relación queda pendiente. El centro puede fijar explícitamente a otro docente compatible para Lengua o Matemáticas. Las nuevas asignaciones tienen en cuenta las obligaciones docentes y las restricciones ya configuradas.
+
+El borrador se puede ajustar antes de aceptarlo. Un cambio explícito de docente se guarda como manual 🔒 al aceptar. Solo el reparto confirmado se usa para validar y generar. La revisión muestra un resumen de relaciones pendientes y permite abrir esa lista.

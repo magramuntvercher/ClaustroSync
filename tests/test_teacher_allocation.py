@@ -96,3 +96,104 @@ def test_manual_lock_blocked_for_whole_period_stops_completion():
     base = replace(base, sessions=blocks)
     assert not complete_teacher_allocation(base).assignments
     assert "no_available_placement" in {issue.code for issue in validate_allocation(base)}
+
+
+@pytest.mark.parametrize("subject", [Subject.TUTORIA, Subject.LENGUA, Subject.MATEMATICAS])
+def test_proposal_assigns_core_subjects_to_the_group_tutor(subject):
+    base = replace(plan(), tutors={A: "a"}, curriculum={(A, subject): 1},
+                   teachers={"a": GENERALIST, "b": replace(GENERALIST, subjects=frozenset({subject}))})
+    result = complete_teacher_allocation(base, prefer_tutors=True)
+    assert [(row.subject, row.teacher) for row in result.assignments] == [(subject, "a")]
+    assert result.equivalent == ()
+    assert not validate_allocation(committed(base, result))
+
+
+@pytest.mark.parametrize("subject", [Subject.LENGUA, Subject.MATEMATICAS])
+def test_proposal_respects_explicit_core_subject_lock_and_leaves_missing_tutor_unassigned(subject):
+    base = replace(plan(), tutors={A: "a"}, curriculum={(A, subject): 1},
+                   teachers={"a": replace(GENERALIST, enabled=False),
+                             "b": replace(GENERALIST, subjects=frozenset({subject}))})
+    missing = complete_teacher_allocation(base, prefer_tutors=True)
+    assert not missing.assignments
+    assert len(missing.uncovered) == 1
+    asserted = replace(base, assigned_teachers={(A, subject): frozenset({"b"})})
+    locked = complete_teacher_allocation(asserted, prefer_tutors=True)
+    assert locked.complete and not locked.assignments and not locked.diagnostics
+
+
+def test_equivalent_options_are_only_reported_at_the_same_preference_and_load():
+    base = replace(plan((A,)), teachers={"a": SPECIALIST, "b": SPECIALIST,
+                                       "general": GENERALIST,
+                                       "disabled": replace(SPECIALIST, enabled=False),
+                                       "other_course": replace(SPECIALIST, courses=frozenset({2}))})
+    result = complete_teacher_allocation(base, prefer_tutors=True)
+    assert result.complete and result.optimal
+    [selected] = result.assignments
+    [other] = result.equivalent
+    assert {selected.teacher, other.teacher} == {"a", "b"}
+    assert set(permitted_locks(base)["other_course"]) == set()
+
+
+def test_partial_cover_of_real_curriculum_survives_an_exhausted_search_budget():
+    from backend.app.curriculum_config import curriculum_for_period, load_weekly_sessions
+    from backend.app.rules import GROUPS
+    from backend.app.teacher_allocation import positive_relations
+    from backend.app.validation import validate_plan
+
+    period = Period.OCTOBER_MAY
+    curriculum = curriculum_for_period(load_weekly_sessions(), period)
+    staff = {
+        "ana": Teacher(courses=frozenset({1}), specialties=frozenset({EF})),
+        "bea": Teacher(courses=frozenset({1, 2}), specialties=frozenset({Subject.INGLES})),
+        "carla": Teacher(courses=frozenset({2}), specialties=frozenset({EF, Subject.MUSICA})),
+        "tutor": Teacher(courses=frozenset({1}), subjects=frozenset({Subject.MEDIO})),
+    }
+    manual = {(A, EF): frozenset({"ana"}), (B, Subject.INGLES): frozenset({"bea"})}
+    original = Plan(period, teachers=staff, tutors={A: "tutor"}, curriculum=curriculum,
+                    assigned_teachers=manual)
+    pending = positive_relations(original) - manual.keys()
+    assert len(GROUPS) == 18 and len(positive_relations(original)) == 186
+    result = complete_teacher_allocation(original, seconds=0, prefer_tutors=True)
+    assert result.status == "partial" and result.timed_out
+    assert result.assignments and not result.diagnostics
+    assert len(result.uncovered) == len(pending) - len(result.assignments)
+    assert all((row.group, row.subject) in pending for row in result.assignments)
+    allocation = committed(original, result)
+    assert all(allocation.assigned_teachers[key] == teacher for key, teacher in manual.items())
+    covered = replace(allocation, curriculum={
+        key: original.curriculum[key] for key in allocation.assigned_teachers
+    })
+    solved = solve_plan(covered, optimize=False)
+    assert solved.status == SolveStatus.FEASIBLE
+    assert not validate_plan(replace(covered, sessions=solved.assignments), complete=True)
+
+
+@pytest.mark.parametrize(
+    ("teachers", "subject", "options", "expected"),
+    [
+        ({"a": replace(GENERALIST, enabled=False)}, EF, {}, "no_enabled_teacher"),
+        ({"a": replace(SPECIALIST, courses=frozenset({2}))}, EF, {}, "no_teacher_for_course"),
+        ({"a": Teacher(courses=frozenset({1}))}, EF, {}, "no_teacher_for_subject"),
+        ({"a": GENERALIST}, Subject.TUTORIA, {}, "missing_allocation_tutor"),
+        (
+            {"a": GENERALIST}, EF,
+            {"sessions": tuple(Session(str(slot), Duty.BLOCK, teacher="a", slot=slot)
+                               for slot in teaching_slots(Period.SEPTEMBER_JUNE))},
+            "allocation_fixed_conflict",
+        ),
+    ],
+)
+def test_uncovered_diagnostics_are_specific(teachers, subject, options, expected):
+    base = Plan(Period.SEPTEMBER_JUNE, teachers=teachers, curriculum={(A, subject): 1}, **options)
+    result = complete_teacher_allocation(base, seconds=0)
+    assert [issue.code for issue in result.uncovered] == [expected]
+
+
+def test_uncovered_relation_explains_load_exhaustion():
+    base = replace(plan(), teachers={"a": SPECIALIST}, curriculum={(A, EF): 2, (B, EF): 2})
+    free = {Slot(Day.MONDAY, 1), Slot(Day.MONDAY, 2), Slot(Day.TUESDAY, 1)}
+    blocks = tuple(Session(str(slot), Duty.BLOCK, teacher="a", slot=slot)
+                   for slot in teaching_slots(base.period) if slot not in free)
+    outcome = complete_teacher_allocation(replace(base, sessions=blocks), seconds=0)
+    assert len(outcome.assignments) == 1
+    assert [issue.code for issue in outcome.uncovered] == ["allocation_overload"]

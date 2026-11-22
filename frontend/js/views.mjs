@@ -1,7 +1,7 @@
 import { DAYS, PERIODS, getRows, slotKey, subjectLabel, teacherDisplayName } from './state.mjs';
 import { readableIssue, validationSummary } from './results.mjs';
 
-export const STEPS = ['Curso y periodo', 'Plan lectivo', 'Profesorado', 'Cargos y restricciones', 'Asignaciones 🔒', 'Cobertura', 'Validar', 'Generar horarios', 'Revisar'];
+export const STEPS = ['Curso y periodo', 'Plan lectivo', 'Cargos y restricciones', 'Profesorado', 'Propuesta automática de reparto docente', 'Revisión / ajustes manuales', 'Cobertura', 'Validar', 'Generar horarios', 'Revisar'];
 
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',

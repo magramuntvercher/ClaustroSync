@@ -6,12 +6,12 @@ const subjectOptions = (subjects, value) => subjects.map(s => option(s, subjectL
 
 export function assignmentsView(config, state, selection, candidates, busy) {
   const teacher = state.teachers.find(t => t.id === selection.teacher);
-  if (!teacher) return `${heading('Asignaciones prioritarias', 'Fija qué docente impartirá cada asignatura y grupo.')}
+  if (!teacher) return `${heading('Revisión / ajustes manuales', 'Fija qué docente impartirá cada asignatura y grupo.')}
     <p class="panel empty">Añade profesorado para fijar asignaciones.</p>`;
   const plan = state.plans[state.period];
   const permitted = new Set((candidates?.[teacher.id] || []).filter(row => row.subject === selection.subject).map(row => row.group));
   const assignments = plan.assignments.filter(row => row.subject === selection.subject);
-  return `${heading('Asignaciones prioritarias', 'Una asignación 🔒 fija el docente para todas las sesiones de esa materia y grupo.')}
+  return `${heading('Revisión / ajustes manuales', 'Una asignación 🔒 fija el docente para todas las sesiones de esa materia y grupo.')}
     <section class="panel allocation-panel"><div class="form-grid">
       <label>Docente<select aria-label="Docente para asignar" data-field="allocation-teacher">${teacherOptions(state.teachers, teacher.id)}</select></label>
       <label>Asignatura<select aria-label="Asignatura para asignar" data-field="allocation-subject">${subjectOptions(config.subjects, selection.subject)}</select></label>
@@ -37,24 +37,28 @@ export function assignmentsView(config, state, selection, candidates, busy) {
     </section>`;
 }
 
-export function coverageView(config, state, filters, response, busy, staff) {
+export function coverageView(config, state, filters, staff, hasDraft, completion, busy) {
   const rows = coverageRows(config, state);
   const shown = rows.filter(row => (!filters.grade || config.groups[row.group] === Number(filters.grade))
     && (!filters.subject || row.subject === filters.subject)
-    && (!filters.teacher || (filters.teacher === 'uncovered' ? !row.teacher : row.teacher === filters.teacher)));
+    && (filters.teacher === 'uncovered' ? !row.teacher : row.teacher && (!filters.teacher || row.teacher === filters.teacher)));
   const manual = rows.filter(row => row.source === 'manual').length;
   const auto = rows.filter(row => row.source === 'automatic').length;
   const uncovered = rows.length - manual - auto;
-  return `${heading('Cobertura docente', 'Completa el reparto pendiente y revisa quién impartirá cada asignatura.')}
+  return `${heading('Cobertura docente', 'Consulta el reparto confirmado por grupo y asignatura.')}
     <section class="panel allocation-panel">
-      <div class="allocation-actions"><button class="primary" data-action="auto-assign" ${busy || !uncovered ? 'disabled' : ''}>Completar automáticamente lo que falta</button>
-        <span role="status">${busy ? 'Comprobando disponibilidad y completando el reparto…' : ''}</span></div>
+      <div class="allocation-actions">
+        ${uncovered && !hasDraft ? `<button class="primary" data-action="auto-assign" ${busy ? 'disabled' : ''}>Completar automáticamente lo que falta</button>` : ''}
+        ${busy ? '<span role="status">Completando el reparto…</span>' : ''}
+        ${hasDraft ? '<button class="secondary" data-action="review-proposal">Revisar y aceptar el borrador</button>' : ''}
+        ${uncovered ? `<strong role="status">${uncovered === 1 ? 'Queda 1 relación sin profesor.' : `Quedan ${uncovered} relaciones sin profesor.`}</strong>
+        <button class="secondary" data-action="show-uncovered">Ver relaciones pendientes</button>
+        <button class="text-button" data-action="open-proposal">Ir a la propuesta</button>` : ''}</div>
+      ${completion ? completionNotice(completion, filters.teacher === 'uncovered', staff) : ''}
       <dl class="stats"><div><dt>Manual 🔒</dt><dd>${manual}</dd></div><div><dt>Automático</dt><dd>${auto}</dd></div><div><dt>Sin cubrir</dt><dd>${uncovered}</dd></div></dl>
-      ${response ? issuesList([...response.diagnostics, ...response.uncovered], staff) : ''}
-      ${response && !response.optimal && !response.diagnostics.length ? '<p>Se conserva el reparto compatible encontrado. Pueden existir otras combinaciones.</p>' : ''}
       <div class="form-grid">
         <label>Curso<select aria-label="Filtrar por curso" data-field="filter-grade">${option('', 'Todos', filters.grade)}${[1,2,3,4,5,6].map(n => option(n, `${n}.º`, filters.grade)).join('')}</select></label>
-        <label>Profesorado<select aria-label="Filtrar por docente" data-field="filter-teacher">${option('', 'Todos', filters.teacher)}
+        <label>Profesorado<select aria-label="Filtrar por docente" data-field="filter-teacher">${option('', 'Docentes asignados', filters.teacher)}
           ${option('uncovered', 'Sin cubrir', filters.teacher)}${teacherOptions(state.teachers, filters.teacher)}</select></label>
         <label>Asignatura<select aria-label="Filtrar por asignatura" data-field="filter-subject">${option('', 'Todas', filters.subject)}
           ${subjectOptions(config.subjects, filters.subject)}</select></label>
@@ -68,4 +72,20 @@ export function coverageView(config, state, filters, response, busy, staff) {
           aria-label="Quitar asignación de ${esc(row.group)} para ${esc(subjectLabel(row.subject))}">Quitar</button>` : ''}</td></tr>`).join('')
         || '<tr><td colspan="5">No hay relaciones que coincidan con los filtros.</td></tr>'}</tbody>
     </table></div></section>`;
+}
+
+
+function completionNotice(result, showPending, staff) {
+  const labels = {
+    complete: 'Reparto completado',
+    partial: result.assignments.length ? 'Reparto parcialmente completado' : 'Reparto incompleto',
+    unproven: 'Reparto sin demostrar en el tiempo disponible',
+    infeasible: 'Reparto imposible con las obligaciones fijadas',
+  };
+  const count = result.assignments.length;
+  return `<div class="status-panel" role="status"><strong>${labels[result.status]}</strong>
+    <p>${count === 1 ? 'Se cubrió 1 relación nueva.' : `Se cubrieron ${count} relaciones nuevas.`}</p>
+    ${result.timed_out && count ? '<p>Se agotó el tiempo de búsqueda. Las asignaciones comprobadas se han guardado.</p>' : ''}
+    ${issuesList(result.diagnostics, staff)}
+    ${showPending ? issuesList(result.uncovered, staff) : ''}</div>`;
 }

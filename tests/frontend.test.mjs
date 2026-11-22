@@ -230,3 +230,40 @@ test('reset removes both saved timetables and restores centre defaults without c
   assert.deepEqual(reset.teachers.map(t => t.name), ['Mario A.']);
   assert(Object.values(reset.plans).every(plan => !plan.assignments.length));
 });
+
+test('draft edits only affect the accepted payload after explicit confirmation', async () => {
+  const { acceptProposal, changeProposal, makeProposal, proposalPayload } =
+    await import('../frontend/js/teacher-proposal.mjs');
+  const config = makeConfig();
+  const state = createState(config);
+  const plan = state.plans.octmay;
+  plan.assignments = [
+    { group: '1.ºA', subject: 'Lengua', teacher: 'ana', source: 'manual' },
+    { group: '1.ºB', subject: 'Lengua', teacher: 'old', source: 'automatic' },
+  ];
+  const payload = proposalPayload(config, state);
+  assert.equal(payload.assigned_teachers.length, 1);
+  const draft = makeProposal(payload, {
+    allocation: { assignments: [{ group: '1.ºB', subject: 'Lengua', teacher: 'bea' }],
+      equivalent: [{ group: '1.ºB', subject: 'Lengua', teacher: 'ce' }], diagnostics: [], optimal: true },
+    candidates: { ce: [{ group: '1.ºB', subject: 'Lengua' }] },
+  });
+  assert.deepEqual(draft.rows.map(r => r.confidence), ['clear', 'equivalent', 'missing']);
+  assert(!changeProposal(draft, '1.ºA', 'Lengua', 'ce'));
+  assert(!changeProposal(draft, '1.ºB', 'Lengua', 'unknown'));
+  assert(changeProposal(draft, '1.ºB', 'Lengua', 'ce'));
+  assert.equal(buildPayload(config, state).assigned_teachers[1].teachers[0], 'old');
+  assert(acceptProposal(plan, draft));
+  assert.deepEqual(plan.assignments.map(r => [r.teacher, r.source]), [['ana', 'manual'], ['ce', 'manual']]);
+  assert.equal(buildPayload(config, state).assigned_teachers[1].teachers[0], 'ce');
+});
+
+test('accepting keeps automatic assignments distinguishable and rejects invalid drafts', async () => {
+  const { acceptProposal } = await import('../frontend/js/teacher-proposal.mjs');
+  const plan = { assignments: [] };
+  const rows = [{ group: '1.ºA', subject: 'Lengua', teacher: 'ana', source: 'automatic' }];
+  assert(!acceptProposal(plan, { rows, diagnostics: [{ code: 'incompatible' }] }));
+  assert.deepEqual(plan.assignments, []);
+  assert(acceptProposal(plan, { rows, diagnostics: [] }));
+  assert.equal(plan.assignments[0].source, 'automatic');
+});

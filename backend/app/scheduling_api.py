@@ -23,6 +23,7 @@ class TeacherAssignment(BaseModel):
 
 class PlanRequest(BaseModel):
     require_teacher_coverage: bool = False
+    prefer_group_tutors: bool = False
     period: Period | Literal["octmay", "sepjun"]
     teachers: dict[str, Teacher] = Field(default_factory=dict)
     tutors: dict[str, str] = Field(default_factory=dict)

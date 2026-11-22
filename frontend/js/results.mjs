@@ -1,4 +1,12 @@
 const ISSUE_LABELS = {
+  no_enabled_teacher: 'No hay profesores habilitados',
+  missing_allocation_tutor: 'Falta el tutor del grupo',
+  no_teacher_for_course: 'El curso queda fuera de los permisos docentes',
+  no_teacher_for_subject: 'Falta un docente autorizado para la materia',
+  allocation_fixed_conflict: 'Franjas ocupadas por bloqueos o actividades fijas',
+  allocation_overload: 'Capacidad docente insuficiente',
+  allocation_timeout: 'Asignación pendiente de comprobar por tiempo',
+
   fixed_session: 'La sesión no se puede mover',
   changed_lock: 'Una sesión fija debe conservar su franja',
   daily_subject_limit: 'La asignatura superaría dos sesiones en el día',

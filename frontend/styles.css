@@ -181,3 +181,10 @@ button.session-card:hover { box-shadow: inset 0 0 0 2px #37715d; }
 .school-logo-placeholder { display: grid; place-items: center; border: 1px dashed #9cb0b5;
   border-radius: 8px; font-size: .78rem; color: var(--ink-soft); text-align: center; }
 .reset-button { color: #912f2c; }
+
+.nav-step { white-space: normal; }
+.confidence { display: inline-flex; padding: 5px 8px; border-radius: 7px; font-weight: 650; }
+.confidence.clear { color: #155642; background: #e2f3e9; }
+.confidence.equivalent { color: #6a4a0b; background: #fff2cc; }
+.confidence.missing { color: #8b2723; background: #fde8e6; }
+@media (max-width: 840px) { .nav-step { white-space: nowrap; } }

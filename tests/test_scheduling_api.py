@@ -182,3 +182,49 @@ def test_optional_school_logo_is_served_only_when_configured(tmp_path, monkeypat
             assert response.content == file.read_bytes()
 
     asyncio.run(request())
+
+
+def test_proposal_endpoint_reports_missing_tutor_without_running_timetable_solver(monkeypatch):
+    from backend.app import teacher_allocation
+
+    def no_generation(*args, **kwargs):
+        raise AssertionError("The proposal must not generate a timetable")
+
+    monkeypatch.setattr(teacher_allocation, "solve_plan", no_generation)
+    response = post("/teacher-proposal", minimal_request())
+    assert response.status_code == 200
+    result = response.json()["allocation"]
+    assert result["assignments"] == []
+    assert len(result["uncovered"]) == 1
+
+    locked = minimal_request()
+    locked["assigned_teachers"] = [{"group": "1.ºA", "subject": "Lengua", "teachers": ["ana"]}]
+    result = post("/teacher-proposal", locked).json()["allocation"]
+    assert result["complete"] and not result["assignments"]
+
+
+def test_completion_endpoint_returns_and_preserves_partial_progress_when_time_runs_out(monkeypatch):
+    import backend.app.main as api
+
+    allocator = api.complete_teacher_allocation
+
+    def without_optimization(plan, **kwargs):
+        return allocator(plan, seconds=0, **kwargs)
+
+    monkeypatch.setattr(api, "complete_teacher_allocation", without_optimization)
+    payload = {
+        "period": "sepjun", "prefer_group_tutors": True,
+        "teachers": {"a": {"courses": [1], "specialties": ["EF"]},
+                     "b": {"courses": [1], "specialties": ["Música"]}},
+        "curriculum": [
+            {"group": "1.ºA", "subject": "EF", "sessions_required": 1},
+            {"group": "1.ºB", "subject": "Música", "sessions_required": 1},
+            {"group": "2.ºA", "subject": "EF", "sessions_required": 1},
+        ],
+        "assigned_teachers": [{"group": "1.ºA", "subject": "EF", "teachers": ["a"]}],
+    }
+    result = post("/assign-teachers", payload).json()
+    assert result["timed_out"] and result["status"] == "partial"
+    assert result["assignments"] == [{"group": "1.ºB", "subject": "Música", "teacher": "b"}]
+    assert len(result["uncovered"]) == 1
+    assert result["uncovered"][0]["code"] == "no_teacher_for_course"

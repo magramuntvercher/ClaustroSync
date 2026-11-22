@@ -47,7 +47,14 @@ def teacher_options(request: PlanRequest):
 
 @app.post("/assign-teachers")
 def assign_teachers(request: PlanRequest) -> AllocationResult:
-    return complete_teacher_allocation(request.to_plan())
+    return complete_teacher_allocation(request.to_plan(), prefer_tutors=request.prefer_group_tutors)
+
+
+@app.post("/teacher-proposal")
+def teacher_proposal(request: PlanRequest):
+    plan = request.to_plan()
+    result = complete_teacher_allocation(plan, prefer_tutors=True)
+    return {"allocation": result, "candidates": permitted_locks(plan)}
 
 
 @app.post("/solve")

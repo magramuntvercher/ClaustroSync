@@ -4,9 +4,10 @@ import {
 } from './timetable-state.mjs';
 import { loadConfiguration, request } from './api.mjs';
 import {
-  buildPayload, createState, editSessions, getRows, mergeAutomaticAssignments, parseSlot,
+  buildPayload, createState, editSessions, getRows, coverageRows, mergeAutomaticAssignments, parseSlot,
   PERIODS, setManualAssignment, slotKey, teacherDisplayName,
 } from './state.mjs';
+import { acceptProposal, changeProposal, makeProposal, proposalPayload, proposalView } from './teacher-proposal.mjs';
 import { assignmentsView, coverageView } from './allocation-views.mjs';
 import {
   exportConfiguration, importConfiguration, readConfiguration, resetConfiguration, saveConfiguration,
@@ -28,7 +29,9 @@ const actions = document.querySelector('#actions');
 const validateStep = STEPS.indexOf('Validar');
 const generateStep = STEPS.indexOf('Generar horarios');
 const reviewStep = STEPS.indexOf('Revisar');
-const allocationStep = STEPS.indexOf('Asignaciones 🔒');
+const allocationStep = STEPS.indexOf('Revisión / ajustes manuales');
+const proposalStep = STEPS.indexOf('Propuesta automática de reparto docente');
+const coverageStep = STEPS.indexOf('Cobertura');
 let config;
 let state;
 let step = 0;
@@ -42,7 +45,8 @@ let editor = {};
 const pdf = { mode: 'current', selected: [] };
 let alert = '';
 let candidates = null;
-let coverageResponse = null;
+let proposal = null;
+let completion = null;
 const selection = { teacher: '', subject: '' };
 const filters = { grade: '', teacher: '', subject: '' };
 const openPanels = new Set();
@@ -53,13 +57,14 @@ function invalidate() {
   reviewIssues = [];
   editor = {};
   restoreSavedReview();
-  candidates = coverageResponse = null;
+  candidates = proposal = completion = null;
   saveConfiguration(storage, storageKey, state);
 }
 
 function accessible(index) {
   if (busy) return false;
-  if (index === generateStep) return Boolean(validation?.valid);
+  if (index === validateStep) return !proposal && !coverageRows(config, state).some(row => !row.teacher);
+  if (index === generateStep) return !proposal && Boolean(validation?.valid);
   if (index === reviewStep) return Boolean(result);
   return index >= 0 && index < STEPS.length;
 }
@@ -83,10 +88,11 @@ function render() {
     <button class="text-button reset-button" data-action="reset-config" ${busy ? 'disabled' : ''}>Restablecer configuración inicial</button>
     <span class="period-pill"><i></i>${PERIODS[state.period]}</span></div>`;
   const content = [
-    () => periodView(config, state), () => curriculumView(config, state), () => teacherView(config, state),
-    () => restrictionsView(config, state),
-    () => assignmentsView(config, state, selection, candidates, busy),
-    () => coverageView(config, state, filters, coverageResponse, busy, staff),
+    () => periodView(config, state), () => curriculumView(config, state), () => restrictionsView(config, state),
+    () => teacherView(config, state),
+    () => proposalView(proposal, busy, staff),
+    () => proposal ? proposalView(proposal, busy, staff, true) : assignmentsView(config, state, selection, candidates, busy),
+    () => coverageView(config, state, filters, staff, Boolean(proposal), completion, busy),
     () => validationView(validation, busy, staff),
     () => generateView(busy), () => timetableReview(config, state, result, review, reviewSelection, editor, staff, reviewIssues, { ...pdf, year: state.school_year }),
   ][step]();
@@ -117,7 +123,7 @@ function navigate(index) {
   if (!accessible(index)) return;
   step = index;
   alert = '';
-  if (step === allocationStep) {
+  if (step === allocationStep && !proposal) {
     if (!state.teachers.some(t => t.id === selection.teacher)) selection.teacher = state.teachers[0]?.id || '';
     selection.subject ||= config.subjects[0];
     if (!candidates && selection.teacher) void loadCandidates();
@@ -128,7 +134,7 @@ function navigate(index) {
 }
 
 async function submit(generating) {
-  if (busy || (generating && !validation?.valid)) return;
+  if (!accessible(generating ? generateStep : validateStep)) return;
   alert = '';
   busy = true;
   render();
@@ -182,12 +188,38 @@ async function loadCandidates() {
 async function completeAllocation() {
   busy = true;
   alert = '';
+  completion = null;
   render();
   try {
-    const response = await request('/assign-teachers', buildPayload(config, state));
-    mergeAutomaticAssignments(state.plans[state.period], response.assignments);
+    const payload = { ...buildPayload(config, state), prefer_group_tutors: true };
+    const outcome = await request('/assign-teachers', payload);
+    mergeAutomaticAssignments(state.plans[state.period], outcome.assignments);
     invalidate();
-    coverageResponse = response;
+    completion = outcome;
+  } catch (error) {
+    alert = error instanceof TypeError ? 'No se pudo conectar. Vuelve a intentarlo.' : error.message;
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+async function generateProposal() {
+  busy = true;
+  alert = '';
+  render();
+  try {
+    const payload = proposalPayload(config, state);
+    const outcome = await request('/teacher-proposal', payload);
+    const updated = makeProposal(payload, outcome);
+    const covered = draft => draft.rows.filter(row => row.teacher).length;
+    if (outcome.allocation.timed_out && proposal &&
+        (updated.diagnostics.length || covered(proposal) > covered(updated))) {
+      proposal.timedOut = true;
+      alert = 'La nueva búsqueda agotó el tiempo. Se conserva el borrador anterior.';
+    } else {
+      proposal = updated;
+    }
   } catch (error) {
     alert = error instanceof TypeError ? 'No se pudo conectar. Vuelve a intentarlo.' : error.message;
   } finally {
@@ -373,7 +405,28 @@ document.addEventListener('click', event => {
   if (review && handleReviewAction(action, button.dataset)) return;
   if (action === 'step') return navigate(Number(target));
   if (action === 'validate' || action === 'generate') return void submit(action === 'generate');
-  if (action === 'auto-assign') return void completeAllocation();
+  if (action === 'auto-assign' && !proposal) return void completeAllocation();
+  if (action === 'open-proposal') return navigate(proposalStep);
+  if (action === 'generate-proposal') return void generateProposal();
+  if (action === 'review-proposal') return navigate(allocationStep);
+  if (action === 'proposal-pending' && proposal) {
+    proposal.pendingOnly = !proposal.pendingOnly;
+    return render();
+  }
+  if (action === 'show-uncovered') {
+    filters.grade = filters.subject = '';
+    filters.teacher = 'uncovered';
+    return render();
+  }
+  if (action === 'discard-proposal') {
+    proposal = null;
+    return navigate(allocationStep);
+  }
+  if (action === 'accept-proposal' && acceptProposal(state.plans[state.period], proposal)) {
+    invalidate();
+    filters.grade = filters.teacher = filters.subject = '';
+    return navigate(coverageStep);
+  }
   if (action === 'export-config') return downloadConfiguration();
   if (action === 'reset-config') return resetToDefaults();
   if (action === 'edit-teacher-locks') {
@@ -457,6 +510,9 @@ document.addEventListener('change', event => {
   const block = plan.blocks.find(b => b.id === id);
   alert = '';
   switch (field) {
+    case 'proposal-teacher':
+      if (proposal) changeProposal(proposal, id, subject, value);
+      return render();
     case 'allocation-teacher': selection.teacher = value; return render();
     case 'allocation-subject': selection.subject = value; return render();
     case 'filter-grade': filters.grade = value; return render();
