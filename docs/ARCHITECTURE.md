@@ -96,3 +96,5 @@ El reparto construye primero una solución inicial: coloca las obligaciones fija
 
 
 La exportación PDF toma las sesiones colocadas del horario disponible, sin ejecutar la validación global. Los destinos se filtran por franjas reales, tanto en el editor como en el servidor. Si una edición de la configuración impide reabrir el horario para validarlo, sigue disponible su última copia guardada del mismo periodo para exportar. El logo personalizado se guarda como Data URL acotada en el borrador y en el JSON. El servidor comprueba el formato y ajusta la imagen proporcionalmente a su recuadro.
+
+Cobertura permite generar un horario parcial con las relaciones confirmadas cuando aún quedan vacantes. El editor envía a la misma API solo el currículo cubierto y las obligaciones y reservas que afectan a sus docentes y grupos. El resultado se identifica como parcial y conserva ese alcance al editarlo o volver a abrirlo.

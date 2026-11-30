@@ -110,11 +110,12 @@ export function timetableReview(config, state, original, review, selection, edit
   const pending = assignments.filter(row => !row.slot);
   const warnings = [...original.warnings, ...current.warnings];
   return `${heading('Revisar', 'Consulta el horario, ajusta las sesiones y prepara la exportación.')}
-    <section class="panel status-panel"><h2>${pending.length ? 'Horario con sesiones pendientes' : summary.title}</h2>
+    <section class="panel status-panel"><h2>${pending.length ? 'Horario con sesiones pendientes' : original.partial_scope ? 'Horario parcial generado' : summary.title}</h2>
       <p>${review.current === review.generated || !review.undo.length ? 'Horario generado' : 'Horario editado'}
       · ${assignments.length - pending.length} de ${original.requested_sessions} actividades colocadas
       · ${Number(original.elapsed_seconds).toFixed(1).replace('.', ',')} s de generación</p>
-      ${!review.undo.length ? `<p>${summary.detail}</p>` : ''}
+      ${original.partial_scope ? `<p>Incluye ${original.partial_scope.included} relaciones. Quedan fuera ${original.partial_scope.pending} relaciones sin asignar.</p>` : ''}
+      ${!review.undo.length && !original.partial_scope ? `<p>${summary.detail}</p>` : ''}
       <div class="review-controls"><button class="secondary" data-action="review-undo" ${review.undo.length ? '' : 'disabled'}>Deshacer último cambio</button>
         <button class="text-button" data-action="review-restore" ${review.undo.length ? '' : 'disabled'}>Restaurar horario generado</button></div>
       ${issuesList([...issues, ...warnings], staff)}

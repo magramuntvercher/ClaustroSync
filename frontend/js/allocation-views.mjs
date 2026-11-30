@@ -1,4 +1,5 @@
-import { coverageRows, subjectLabel, teacherDisplayName } from './state.mjs';
+import { partialTimetablePlan } from './partial-timetable.mjs';
+import { buildPayload, coverageRows, subjectLabel, teacherDisplayName } from './state.mjs';
 import { esc, heading, issuesList, option } from './views.mjs';
 
 const teacherOptions = (teachers, id) => teachers.map(t => option(t.id, teacherDisplayName(teachers, t), id)).join('');
@@ -45,6 +46,7 @@ export function coverageView(config, state, filters, staff, hasDraft, completion
   const manual = rows.filter(row => row.source === 'manual').length;
   const auto = rows.filter(row => row.source === 'automatic').length;
   const uncovered = rows.length - manual - auto;
+  const partial = !hasDraft && partialTimetablePlan(buildPayload(config, state));
   return `${heading('Cobertura docente', 'Consulta el reparto confirmado por grupo y asignatura.')}
     <section class="panel allocation-panel">
       <div class="allocation-actions">
@@ -54,6 +56,9 @@ export function coverageView(config, state, filters, staff, hasDraft, completion
         ${uncovered ? `<strong role="status">${uncovered === 1 ? 'Queda 1 relación sin profesor.' : `Quedan ${uncovered} relaciones sin profesor.`}</strong>
         <button class="secondary" data-action="show-uncovered">Ver relaciones pendientes</button>
         <button class="text-button" data-action="open-proposal">Ir a la propuesta</button>` : ''}</div>
+      ${partial ? `<div class="allocation-actions">
+        <button class="secondary" data-action="generate-partial" ${busy ? 'disabled' : ''}>Generar horario parcial</button>
+        <span>Coloca solo las relaciones ya asignadas. Las otras ${partial.partial_scope.pending} seguirán pendientes.</span></div>` : ''}
       ${completion ? completionNotice(completion, filters.teacher === 'uncovered', staff) : ''}
       <dl class="stats"><div><dt>Manual 🔒</dt><dd>${manual}</dd></div><div><dt>Automático</dt><dd>${auto}</dd></div><div><dt>Sin cubrir</dt><dd>${uncovered}</dd></div></dl>
       <div class="form-grid">

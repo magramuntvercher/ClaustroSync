@@ -1,3 +1,4 @@
+import { partialTimetablePlan } from './partial-timetable.mjs';
 import { availablePdfTargets, pdfTargets } from './pdf-targets.mjs';
 import { decodeSchoolLogo, readSchoolLogo } from './school-logo.mjs';
 import { timetableReview } from './timetable-view.mjs';
@@ -137,16 +138,18 @@ function navigate(index) {
   window.scrollTo(0, 0);
 }
 
-async function submit(generating) {
-  if (!accessible(generating ? generateStep : validateStep)) return;
+async function submit(generating, partial = false) {
+  if (partial ? busy || proposal : !accessible(generating ? generateStep : validateStep)) return;
+  const fullPlan = { ...buildPayload(config, state), require_teacher_coverage: true };
+  const payload = partial ? partialTimetablePlan(fullPlan) : fullPlan;
+  if (!payload) return;
   alert = '';
   busy = true;
   render();
   try {
-    const payload = { ...buildPayload(config, state), require_teacher_coverage: true };
     if (generating) {
       const generated = await request('/solve', { ...payload, time_limit_seconds: 30 });
-      result = generated;
+      result = partial ? { ...generated, partial_scope: payload.partial_scope } : generated;
       editor = {};
       reviewIssues = [];
       review = null;
@@ -156,7 +159,7 @@ async function submit(generating) {
         prepareExportSelectors();
       }
       if (['OPTIMAL', 'FEASIBLE'].includes(result.status)) {
-        const manual = manualRelations();
+        const manual = manualRelations(payload);
         const current = await request('/review', {
           plan: payload, manual_relations: manual, assignments: result.assignments,
         });
@@ -284,8 +287,9 @@ function resetToDefaults() {
   }
 }
 
-function manualRelations() {
-  return state.plans[state.period].assignments.filter(row => row.source === 'manual')
+function manualRelations(plan) {
+  return state.plans[state.period].assignments.filter(row => row.source === 'manual' &&
+    (!plan || plan.assigned_teachers.some(item => item.group === row.group && item.subject === row.subject)))
     .map(({ group, subject }) => ({ group, subject }));
 }
 
@@ -314,7 +318,8 @@ function restoreSavedReview() {
   if (exportSource?.plan.period !== state.period) exportSource = loadExportableReview(storage, state.period);
   prepareExportSelectors();
   const plan = { ...buildPayload(config, state), require_teacher_coverage: true };
-  const restored = loadReview(storage, plan, manualRelations());
+  const scoped = exportSource?.plan.partial_scope ? partialTimetablePlan(plan) : plan;
+  const restored = scoped && loadReview(storage, scoped, manualRelations(scoped));
   if (restored) {
     review = restored;
     result = restored.original;
@@ -436,6 +441,7 @@ document.addEventListener('click', event => {
   }
   if (review && handleReviewAction(action, button.dataset)) return;
   if (action === 'step') return navigate(Number(target));
+  if (action === 'generate-partial') return void submit(true, true);
   if (action === 'validate' || action === 'generate') return void submit(action === 'generate');
   if (action === 'auto-assign' && !proposal) return void completeAllocation();
   if (action === 'open-proposal') return navigate(proposalStep);

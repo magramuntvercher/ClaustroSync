@@ -320,3 +320,34 @@ test('saved timetable remains accessible for export after configuration changes'
   assert.equal(loadReview(storage, {period: 'octmay', teachers: {new: {}}}), null);
   assert.deepEqual(loadExportableReview(storage, 'octmay'), snapshot);
 });
+
+test('partial timetable includes only confirmed relations and their scheduling constraints', async () => {
+  const { partialTimetablePlan } = await import('../frontend/js/partial-timetable.mjs');
+  const assigned = { group: '1.ºA', subject: 'Lengua', teachers: ['ana'] };
+  const teacherBlock = { teacher: 'ana', slot: {day: 1, number: 1} };
+  const groupBlock = { group: '1.ºA', slot: {day: 2, number: 1} };
+  const plan = {
+    curriculum: [
+      { group: '1.ºA', subject: 'Lengua', sessions_required: 3 },
+      { group: '1.ºA', subject: 'EF', sessions_required: 2 },
+      { group: '1.ºB', subject: 'Lengua', sessions_required: 0 },
+    ],
+    assigned_teachers: [assigned, {group: '1.ºB', subject: 'Lengua', teachers: ['bea']}],
+    teachers: { ana: {}, bea: {} },
+    tutors: { '1.ºA': 'ana', '1.ºB': 'bea' },
+    roles: { relevant: {teacher: 'ana'}, other: {teacher: 'bea'} },
+    sessions: [teacherBlock, groupBlock, {teacher: 'bea'}],
+    require_teacher_coverage: true,
+  };
+  const scoped = partialTimetablePlan(plan);
+  assert.deepEqual(scoped.curriculum, [plan.curriculum[0]]);
+  assert.deepEqual(scoped.assigned_teachers, [assigned]);
+  assert.deepEqual(scoped.teachers, { ana: {} });
+  assert.deepEqual(scoped.tutors, { '1.ºA': 'ana' });
+  assert.deepEqual(scoped.roles, { relevant: {teacher: 'ana'} });
+  assert.deepEqual(scoped.sessions, [teacherBlock, groupBlock]);
+  assert.deepEqual(scoped.partial_scope, { included: 1, pending: 1 });
+  assert.equal(partialTimetablePlan({...plan, assigned_teachers: []}), null);
+  assert.equal(partialTimetablePlan({...plan, curriculum: [plan.curriculum[0]]}), null);
+  assert.equal(plan.curriculum.length, 3);
+});
