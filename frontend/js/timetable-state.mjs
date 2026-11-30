@@ -17,9 +17,16 @@ export function storeReview(storage, period, review) {
   } catch { return false; }
 }
 
+export function loadExportableReview(storage, period) {
+  try {
+    const saved = JSON.parse(storage.getItem(prefix + period));
+    return saved?.plan?.period === period && Array.isArray(saved.current?.assignments) ? saved : null;
+  } catch { return null; }
+}
+
 export function loadReview(storage, plan, manualRelations = []) {
   try {
-    const saved = JSON.parse(storage.getItem(prefix + plan.period));
+    const saved = loadExportableReview(storage, plan.period);
     return saved && JSON.stringify(saved.plan) === JSON.stringify(plan)
       && JSON.stringify(saved.manualRelations) === JSON.stringify(manualRelations) ? saved : null;
   } catch { return null; }

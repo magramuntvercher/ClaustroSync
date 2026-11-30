@@ -1,3 +1,4 @@
+import { availablePdfTargets, pdfNotice, pdfTargets } from './pdf-targets.mjs';
 import { DAYS, slotKey, subjectLabel } from './state.mjs';
 import { esc, heading, issuesList, option, timetable } from './views.mjs';
 import { solveSummary } from './results.mjs';
@@ -70,28 +71,36 @@ function editorView(slots, assignments, fixed, editor, staff) {
   </section>`;
 }
 
-function pdfControls(config, staff, review, selection, pdf) {
+export function pdfControls(config, state, staff, source, selection, pdf, savedOnly = false) {
+  const available = availablePdfTargets(source.current.assignments, config.periods[state.period].slots, source.plan.teachers);
+  const selected = pdfTargets(available, selection, pdf);
   const targets = [
-    ...Object.keys(config.groups).map(id => ({ key: `group|${id}`, label: `Grupo ${id}` })),
-    ...Object.keys(review.plan.teachers).map(id => ({ key: `teacher|${id}`, label: staff[id] || id })),
+    ...available.groups.map(id => ({ key: `group|${id}`, label: `Grupo ${id}` })),
+    ...available.teachers.map(id => ({ key: `teacher|${id}`, label: staff[id] || id })),
   ];
   return `<section class="panel status-panel"><h2>Exportar a PDF</h2>
     <div class="review-controls"><label>Curso escolar<input aria-label="Curso escolar" data-field="pdf-year" maxlength="35" value="${esc(pdf.year)}"></label>
     <label>Contenido<select aria-label="Contenido del PDF" data-field="pdf-mode">${[
-      ['current', 'Vista actual'], ['groups', 'Todos los grupos'], ['teachers', 'Todos los profesores'],
+      ['current', 'Horario actual'], ['groups', 'Todos los grupos disponibles'], ['teachers', 'Todos los profesores disponibles'],
       ['selection', 'Selección múltiple'], ['substitutes', 'Tabla de sustituciones'],
     ].map(([key, title]) => option(key, title, pdf.mode)).join('')}</select></label>
-    <button class="primary" data-action="export-pdf" ${pdf.mode === 'selection' && !pdf.selected.length ? 'disabled' : ''}>Descargar PDF</button></div>
+    ${savedOnly && pdf.mode === 'current' && targets.length ? `<label>Horario guardado<select data-field="pdf-current-target">
+      ${targets.map(target => option(target.key, target.label, `${selection.mode}|${selection[selection.mode]}`)).join('')}
+      </select></label>` : ''}
+    <button class="primary" data-action="export-pdf" ${!selected.length ? 'disabled' : ''}>Descargar PDF</button></div>
+    ${savedOnly ? '<p>Se usarán las sesiones del último horario disponible de este periodo.</p>' : ''}
+    <p role="status">${pdfNotice(available, selected, Object.keys(config.groups).length)}</p>
     ${pdf.mode === 'selection' ? `<fieldset><legend>Grupos y profesores</legend><div class="check-grid">${targets.map(target =>
       `<label><input type="checkbox" data-field="pdf-target" value="${esc(target.key)}"
       ${pdf.selected.includes(target.key) ? 'checked' : ''}> ${esc(target.label)}</label>`).join('')}</div></fieldset>` : ''}</section>`;
 }
 
-export function timetableReview(config, state, original, review, selection, editor, staff, issues, pdf) {
-  const summary = solveSummary(original);
+export function timetableReview(config, state, original, review, selection, editor, staff, issues, pdf, exportSource) {
+  const summary = original ? solveSummary(original) : null;
   if (!review) return `${heading('Revisar', 'Consulta el resultado de la generación.')}
-    <section class="panel status-panel"><h2>${summary.title}</h2><p>${summary.detail}</p>
-      ${issuesList([...issues, ...original.diagnostics, ...original.warnings], staff)}</section>`;
+    ${summary ? `<section class="panel status-panel"><h2>${summary.title}</h2><p>${summary.detail}</p>
+      ${issuesList([...issues, ...original.diagnostics, ...original.warnings], staff)}</section>` : ''}
+    ${exportSource ? pdfControls(config, state, staff, exportSource, selection, pdf, true) : ''}`;
   const slots = config.periods[state.period].slots;
   const { current } = review;
   const assignments = current.assignments;
@@ -139,5 +148,5 @@ export function timetableReview(config, state, original, review, selection, edit
         <div class="table-scroll"><table class="data-table"><thead><tr><th>Asignatura</th><th>Oficiales</th><th>Programados</th><th>Diferencia</th></tr></thead>
         <tbody>${current.curriculum_minutes.filter(row => row.group === id).map(row => `<tr><th scope="row">${esc(subjectLabel(row.subject))}</th>
           <td>${row.weekly_minutes_required}</td><td>${row.scheduled_minutes}</td><td>${row.difference_minutes}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
-    </section>${pdfControls(config, staff, review, selection, pdf)}`;
+    </section>${pdfControls(config, state, staff, review, selection, pdf)}`;
 }

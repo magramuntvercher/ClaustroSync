@@ -1,6 +1,8 @@
+import { availablePdfTargets, pdfTargets } from './pdf-targets.mjs';
+import { decodeSchoolLogo, readSchoolLogo } from './school-logo.mjs';
 import { timetableReview } from './timetable-view.mjs';
 import {
-  applyReview, createReview, fetchPdf, loadReview, restoreReview, storeReview, undoReview,
+  applyReview, createReview, fetchPdf, loadReview, loadExportableReview, restoreReview, storeReview, undoReview,
 } from './timetable-state.mjs';
 import { loadConfiguration, request } from './api.mjs';
 import {
@@ -39,6 +41,8 @@ let busy = false;
 let validation = null;
 let result = null;
 let review = null;
+let exportSource = null;
+let logoRequest = 0;
 let reviewIssues = [];
 const reviewSelection = { mode: 'group', group: '1.ºA', teacher: '', day: '', slot: '' };
 let editor = {};
@@ -65,7 +69,7 @@ function accessible(index) {
   if (busy) return false;
   if (index === validateStep) return !proposal && !coverageRows(config, state).some(row => !row.teacher);
   if (index === generateStep) return !proposal && Boolean(validation?.valid);
-  if (index === reviewStep) return Boolean(result);
+  if (index === reviewStep) return Boolean(result || exportSource);
   return index >= 0 && index < STEPS.length;
 }
 
@@ -94,7 +98,7 @@ function render() {
     () => proposal ? proposalView(proposal, busy, staff, true) : assignmentsView(config, state, selection, candidates, busy),
     () => coverageView(config, state, filters, staff, Boolean(proposal), completion, busy),
     () => validationView(validation, busy, staff),
-    () => generateView(busy), () => timetableReview(config, state, result, review, reviewSelection, editor, staff, reviewIssues, { ...pdf, year: state.school_year }),
+    () => generateView(busy), () => timetableReview(config, state, result, review, reviewSelection, editor, staff, reviewIssues, { ...pdf, year: state.school_year }, exportSource),
   ][step]();
   screen.innerHTML = (alert ? `<p class="alert" role="alert">${esc(alert)}</p>` : '') + content;
   for (const panel of screen.querySelectorAll('details[data-panel]')) {
@@ -147,6 +151,10 @@ async function submit(generating) {
       reviewIssues = [];
       review = null;
       step = reviewStep;
+      if (result.assignments?.some(row => row.slot)) {
+        exportSource = { plan: payload, current: { assignments: result.assignments } };
+        prepareExportSelectors();
+      }
       if (['OPTIMAL', 'FEASIBLE'].includes(result.status)) {
         const manual = manualRelations();
         const current = await request('/review', {
@@ -241,8 +249,10 @@ async function openConfiguration(file) {
   if (!file) return;
   try {
     const imported = importConfiguration(config, await file.text());
+    if (imported.school_logo) await decodeSchoolLogo(imported.school_logo);
     if (!window.confirm('¿Cargar el archivo y sustituir la configuración guardada en este navegador?')) return;
     state = imported;
+    logoRequest += 1;
     selection.teacher = '';
     Object.keys(filters).forEach(key => { filters[key] = ''; });
     openPanels.clear();
@@ -258,6 +268,8 @@ function resetToDefaults() {
   if (!window.confirm('¿Restablecer la configuración inicial? Se borrarán el borrador y los horarios guardados de ambos periodos en este navegador.')) return;
   try {
     state = resetConfiguration(storage, storageKey, config);
+    exportSource = null;
+    logoRequest += 1;
     selection.teacher = '';
     Object.keys(filters).forEach(key => { filters[key] = ''; });
     Object.assign(reviewSelection, { mode: 'group', group: '1.ºA', teacher: '', day: '', slot: '' });
@@ -285,7 +297,22 @@ function prepareReviewSelectors() {
   pdf.selected = [];
 }
 
+function prepareExportSelectors() {
+  if (!exportSource) return;
+  const availability = availablePdfTargets(exportSource.current.assignments,
+    config.periods[state.period].slots, exportSource.plan.teachers);
+  if (!availability.groups.includes(reviewSelection.group)) reviewSelection.group = availability.groups[0] || '1.ºA';
+  if (!availability.teachers.includes(reviewSelection.teacher)) reviewSelection.teacher = availability.teachers[0] || '';
+  if (reviewSelection.mode === 'group' && !availability.groups.length && availability.teachers.length) {
+    reviewSelection.mode = 'teacher';
+  } else if (reviewSelection.mode === 'teacher' && !availability.teachers.length && availability.groups.length) {
+    reviewSelection.mode = 'group';
+  }
+}
+
 function restoreSavedReview() {
+  if (exportSource?.plan.period !== state.period) exportSource = loadExportableReview(storage, state.period);
+  prepareExportSelectors();
   const plan = { ...buildPayload(config, state), require_teacher_coverage: true };
   const restored = loadReview(storage, plan, manualRelations());
   if (restored) {
@@ -296,6 +323,7 @@ function restoreSavedReview() {
 }
 
 function keepReview() {
+  exportSource = review;
   if (!storeReview(storage, state.period, review)) {
     alert = 'El navegador no pudo guardar este horario. Puedes seguir trabajando en esta pestaña.';
   }
@@ -335,16 +363,11 @@ async function editReview(action, slot) {
 }
 
 async function downloadPdf() {
-  const unpack = value => {
-    const divider = value.indexOf('|');
-    return { kind: value.slice(0, divider), id: value.slice(divider + 1) };
-  };
-  let targets;
-  if (pdf.mode === 'selection') targets = pdf.selected.map(unpack);
-  else if (pdf.mode === 'groups') targets = Object.keys(config.groups).map(id => ({ kind: 'group', id }));
-  else if (pdf.mode === 'teachers') targets = Object.keys(review.plan.teachers).map(id => ({ kind: 'teacher', id }));
-  else if (pdf.mode === 'substitutes' || reviewSelection.mode === 'substitutes') targets = [{ kind: 'substitutes' }];
-  else targets = [{ kind: reviewSelection.mode, id: reviewSelection[reviewSelection.mode] }];
+  const source = review || exportSource;
+  if (!source) return;
+  const availability = availablePdfTargets(source.current.assignments, config.periods[state.period].slots, source.plan.teachers);
+  const targets = pdfTargets(availability, reviewSelection, pdf);
+  if (!targets.length) return;
   if (!state.school_year.trim()) {
     alert = 'Indica el curso escolar antes de descargar el PDF.';
     return render();
@@ -352,7 +375,10 @@ async function downloadPdf() {
   busy = true;
   try {
     const blob = await fetchPdf({
-      schedule: reviewPayload(), school_year: state.school_year.trim(), targets,
+      schedule: { plan: { period: source.plan.period, teachers: source.plan.teachers },
+        assignments: source.current.assignments },
+      school_year: state.school_year.trim(), targets,
+      logo_data_url: state.school_logo === undefined ? undefined : state.school_logo?.dataUrl ?? null,
       teacher_names: Object.fromEntries(state.teachers.map(teacher => [teacher.id, teacherDisplayName(state.teachers, teacher)])),
       role_names: Object.fromEntries(state.plans[state.period].roles.map(role => [role.id, role.name])),
     });
@@ -393,7 +419,6 @@ function handleReviewAction(action, data) {
       keepReview();
       render();
       return true;
-    case 'export-pdf': void downloadPdf(); return true;
     default: return false;
   }
 }
@@ -402,6 +427,13 @@ document.addEventListener('click', event => {
   const button = event.target.closest('[data-action]');
   if (!button || !state || busy) return;
   const { action, id, step: target } = button.dataset;
+  if (action === 'export-pdf') return void downloadPdf();
+  if (action === 'remove-logo') {
+    logoRequest += 1;
+    state.school_logo = null;
+    saveLogo();
+    return;
+  }
   if (review && handleReviewAction(action, button.dataset)) return;
   if (action === 'step') return navigate(Number(target));
   if (action === 'validate' || action === 'generate') return void submit(action === 'generate');
@@ -488,6 +520,26 @@ function toggleValue(array, value, checked) {
   return checked ? [...new Set([...array, value])] : array.filter(item => item !== value);
 }
 
+function saveLogo() {
+  alert = saveConfiguration(storage, storageKey, state) ? '' : 'El navegador no pudo guardar el logo.';
+  render();
+}
+
+async function selectLogo(file) {
+  if (!file) return;
+  const requestId = ++logoRequest;
+  try {
+    const logo = await readSchoolLogo(file);
+    if (requestId !== logoRequest) return;
+    state.school_logo = logo;
+    saveLogo();
+  } catch (error) {
+    if (requestId !== logoRequest) return;
+    alert = error.message;
+    render();
+  }
+}
+
 document.addEventListener('change', event => {
   const input = event.target;
   if (!state || busy) return;
@@ -497,6 +549,11 @@ document.addEventListener('change', event => {
     return render();
   }
   const { field, id, subject } = input.dataset;
+  if (field === 'school-logo') {
+    void selectLogo(input.files[0]);
+    input.value = '';
+    return;
+  }
   if (field === 'import-config') {
     void openConfiguration(input.files[0]);
     input.value = '';
@@ -541,6 +598,13 @@ document.addEventListener('change', event => {
       }
       input.value = state.school_year;
       return;
+    case 'pdf-current-target': {
+      const divider = value.indexOf('|');
+      const kind = value.slice(0, divider);
+      reviewSelection.mode = kind;
+      reviewSelection[kind] = value.slice(divider + 1);
+      return render();
+    }
     case 'pdf-mode': pdf.mode = value; return render();
     case 'pdf-target': pdf.selected = toggleValue(pdf.selected, value, checked); return render();
     case 'sessions':

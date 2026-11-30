@@ -1,4 +1,5 @@
 import { DAYS, PERIODS, getRows, slotKey, subjectLabel, teacherDisplayName } from './state.mjs';
+import { logoPreview } from './school-logo.mjs';
 import { readableIssue, validationSummary } from './results.mjs';
 
 export const STEPS = ['Curso y periodo', 'Plan lectivo', 'Cargos y restricciones', 'Profesorado', 'Propuesta automática de reparto docente', 'Revisión / ajustes manuales', 'Cobertura', 'Validar', 'Generar horarios', 'Revisar'];
@@ -27,13 +28,22 @@ export function timetable(slots, lookup = () => '', label = 'Franjas semanales',
 
 export function periodView(config, state) {
   const slots = config.periods[state.period].slots;
+  const logo = logoPreview(config, state);
   return `${heading('Curso y periodo', 'Elige el periodo lectivo para preparar los horarios del centro.')}
   <section class="panel"><div class="panel-head centre-header">
-    ${config.school_logo_url ? `<img class="school-logo" src="${esc(config.school_logo_url)}" alt="Logotipo del centro">`
-      : '<span class="school-logo-placeholder">Logo del centro</span>'}
     <label>Curso escolar <input type="text" aria-label="Curso escolar" data-field="school-year"
       maxlength="35" value="${esc(state.school_year)}" required></label>
   </div></section>
+  <section class="panel allocation-panel"><h2>Logo del centro</h2>
+    <div class="allocation-actions">
+      ${logo ? `<img class="school-logo" src="${esc(logo)}" alt="Vista previa del logo del centro">
+        <span>${esc(state.school_logo?.name || 'Logo de la configuración del centro')}</span>` : ''}
+      <label class="secondary file-input">${logo ? 'Cambiar logo' : 'Seleccionar logo'}
+        <input type="file" data-field="school-logo" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp">
+      </label>
+      ${logo ? '<button class="text-button" data-action="remove-logo">Quitar logo</button>' : ''}
+    </div><p>PNG, JPG o WEBP · hasta 512 KB</p>
+  </section>
   <section class="section"><h2>Periodo lectivo</h2><div class="period-grid" role="radiogroup" aria-label="Periodo lectivo">
     ${Object.entries(PERIODS).map(([key, title]) => `<label class="period-card ${state.period === key ? 'selected' : ''}">
       <span class="calendar-icon" aria-hidden="true"></span>

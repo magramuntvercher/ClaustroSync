@@ -1,4 +1,5 @@
 import { createState } from './state.mjs';
+import { validSchoolLogo } from './school-logo.mjs';
 import { clearReviews } from './timetable-state.mjs';
 
 const key = value => typeof value === 'string' && value.length > 0
@@ -10,7 +11,7 @@ const unique = values => new Set(values).size === values.length;
 
 export function exportConfiguration(state) {
   return JSON.stringify({
-    version: 1, period: state.period, school_year: state.school_year, teachers: state.teachers, plans: state.plans,
+    version: 1, period: state.period, school_year: state.school_year, school_logo: state.school_logo, teachers: state.teachers, plans: state.plans,
   }, null, 2);
 }
 
@@ -21,6 +22,7 @@ export function importConfiguration(configuration, text) {
       || !Object.keys(configuration.periods).includes(data.period)) invalid();
   if (data.school_year !== undefined && (typeof data.school_year !== 'string'
       || data.school_year.length > 35 || (configuration.school_year && !data.school_year.trim()))) invalid();
+  if (data.school_logo != null && !validSchoolLogo(data.school_logo)) invalid();
   if (!arrayOf(data.teachers, t => record(t) && key(t.id) && key(t.name)
     && typeof t.enabled === 'boolean' && typeof t.tiene_dictamen === 'boolean'
     && typeof t.specialist_material === 'boolean'
@@ -54,8 +56,8 @@ export function readConfiguration(storage, storageKey) {
 }
 
 export function saveConfiguration(storage, storageKey, state) {
-  try { storage.setItem(storageKey, exportConfiguration(state)); }
-  catch { /* Keep the working draft even if storage is unavailable. */ }
+  try { storage.setItem(storageKey, exportConfiguration(state)); return true; }
+  catch { return false; }
 }
 
 

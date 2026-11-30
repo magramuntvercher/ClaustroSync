@@ -138,13 +138,81 @@ def test_pending_session_returns_ranked_compatible_slots_without_applying_them()
         ([PdfTarget(kind="group", id=A)], 1),
         ([PdfTarget(kind="group", id=A), PdfTarget(kind="teacher", id="ana")], 2),
         ([PdfTarget(kind="substitutes")], 5),
-        ([PdfTarget(kind="group", id=group) for group in GROUPS], 18),
+        ([PdfTarget(kind="group", id=group) for group in GROUPS], 1),
     ],
 )
 def test_pdf_is_a4_landscape_and_has_no_surplus_pages(targets, pages):
     import re
 
-    content = export_pdf(PdfRequest(schedule=scenario(), school_year="2026–2027", targets=targets))
+    content = export_pdf(PdfRequest(schedule=scenario().model_dump(), school_year="2026–2027", targets=targets))
     assert content.startswith(b"%PDF-")
     assert len(re.findall(rb"/Type /Page\b", content)) == pages
     assert re.search(rb"/MediaBox \[ 0 0 841\.\d+ 595\.\d+ \]", content)
+
+
+def test_pdf_exports_available_groups_and_teacher_despite_incomplete_plan():
+    import re
+
+    request = PdfRequest(
+        schedule={
+            "plan": {
+                "period": "octmay",
+                "teachers": {},  # Session rows suffice for export.
+                "curriculum": [{"group": "4.ºC", "subject": "Lengua", "sessions_required": 5}],
+            },
+            "assignments": [
+                lesson("a", S1), lesson("b", S2, group=B),
+                lesson("pending", None, group="1.ºC", teacher="unplaced"),
+            ],
+        },
+        school_year="2026-27",
+        targets=[
+            PdfTarget(kind="group", id=A), PdfTarget(kind="group", id=B),
+            PdfTarget(kind="group", id="1.ºC"), PdfTarget(kind="group", id="4.ºC"),
+            PdfTarget(kind="teacher", id="ana"), PdfTarget(kind="teacher", id="unplaced"),
+        ],
+    )
+    assert len(re.findall(rb"/Type /Page\b", export_pdf(request))) == 3
+    teacher_only = request.model_copy(update={"targets": [PdfTarget(kind="teacher", id="ana")]})
+    assert len(re.findall(rb"/Type /Page\b", export_pdf(teacher_only))) == 1
+    empty = request.model_copy(update={"targets": [PdfTarget(kind="group", id="1.ºC")]})
+    with pytest.raises(ValueError, match="No hay horarios disponibles"):
+        export_pdf(empty)
+
+
+@pytest.mark.parametrize(("format", "mime"), [("PNG", "png"), ("JPEG", "jpeg"), ("WEBP", "webp")])
+def test_export_embeds_uploaded_logo_using_contain(format, mime, monkeypatch):
+    from base64 import b64encode
+    from io import BytesIO
+
+    from PIL import Image
+    from reportlab.pdfgen.canvas import Canvas
+
+    output = BytesIO()
+    Image.new("RGB", (36, 12), "blue").save(output, format=format)
+    logo = f"data:image/{mime};base64,{b64encode(output.getvalue()).decode()}"
+    draw_image = Canvas.drawImage
+    drawn = []
+
+    def spy(canvas, image, *args, **kwargs):
+        drawn.append((image.getSize(), kwargs))
+        return draw_image(canvas, image, *args, **kwargs)
+
+    monkeypatch.setattr(Canvas, "drawImage", spy)
+    request = PdfRequest(schedule=scenario().model_dump(), school_year="2026-27",
+                         targets=[PdfTarget(kind="group", id=A)], logo_data_url=logo)
+    assert b"/Subtype /Image" in export_pdf(request)
+    assert drawn[0][0] == (36, 12)
+    assert drawn[0][1]["preserveAspectRatio"] and drawn[0][1]["anchor"] == "c"
+
+
+def test_pdf_has_no_logo_when_removed_and_rejects_mismatched_format(monkeypatch, tmp_path):
+    from backend.app import centre_config
+
+    monkeypatch.setattr(centre_config, "LOGO_FILE", tmp_path / "irrelevant.png")
+    request = PdfRequest(schedule=scenario().model_dump(), school_year="2026-27",
+                         targets=[PdfTarget(kind="group", id=A)], logo_data_url=None)
+    assert b"/Subtype /Image" not in export_pdf(request)
+    invalid = request.model_copy(update={"logo_data_url": "data:image/svg+xml;base64,PHN2Zz4="})
+    with pytest.raises(ValueError, match="PNG, JPEG o WEBP"):
+        export_pdf(invalid)

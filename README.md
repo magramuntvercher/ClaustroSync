@@ -28,7 +28,7 @@ En Windows, usa `.venv\Scripts\python.exe` en lugar de `.venv/bin/python`.
 
 - `backend/config/centre.toml` contiene el curso escolar y los 29 nombres de docente. Conserva los identificadores aunque se corrija un nombre. Las dos entradas «Amparo P.» tienen identificadores distintos y el editor las numera para poder distinguirlas.
 - `backend/config/weekly_sessions.toml` contiene los recuentos reales de los 18 grupos para Octubre–Mayo y Septiembre–Junio.
-- Para usar el logotipo oficial en la interfaz y los PDF, coloca su PNG en `backend/config/school-logo.png` y recarga la aplicación. Mientras falte el archivo, aparece el recuadro «Logo del centro».
+- En **Curso y periodo → Logo del centro**, sube un PNG, JPG o WEBP de hasta 512 KB y 4096 × 4096 píxeles. La imagen se guarda en el navegador y viaja con el JSON de configuración. También puede definirse un logo inicial en `backend/config/school-logo.png`. El PDF funciona igualmente sin logo.
 - El curso **2026-27** se puede editar en **Curso y periodo**. El valor también se usa en los PDF y viaja con el JSON.
 - El borrador se guarda en el navegador. Usa **Restablecer configuración inicial** para volver a los datos de partida y borrar el borrador y los horarios guardados en ese navegador. Exporta la configuración JSON antes si quieres conservarla.
 

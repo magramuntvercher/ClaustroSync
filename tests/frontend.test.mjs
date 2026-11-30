@@ -267,3 +267,56 @@ test('accepting keeps automatic assignments distinguishable and rejects invalid 
   assert(acceptProposal(plan, { rows, diagnostics: [] }));
   assert.equal(plan.assignments[0].source, 'automatic');
 });
+
+test('partial export counts only placed groups and teachers and filters stale selections', async () => {
+  const { availablePdfTargets, pdfTargets, pdfNotice } = await import('../frontend/js/pdf-targets.mjs');
+  const slot = { day: 1, number: 1 };
+  const available = availablePdfTargets([
+    {group: '1.ºA', teacher: 'ana', slot},
+    {group: '1.ºB', teacher: 'ana', slot},
+    {group: '1.ºC', teacher: 'pending', slot: null},
+    {group: '2.ºA', teacher: 'bad-slot', slot: {day: 7, number: 1}},
+  ], [slot]);
+  assert.deepEqual(available.groups, ['1.ºA', '1.ºB']);
+  assert.deepEqual(available.teachers, ['ana']);
+  const groups = pdfTargets(available, {}, {mode: 'groups'});
+  assert.equal(pdfNotice(available, groups, 18), 'Se exportarán 2 horarios disponibles. Hay 16 grupos sin horario generado.');
+  const selection = pdfTargets(available, {}, {mode: 'selection', selected: ['teacher|ana', 'group|1.ºC']});
+  assert.deepEqual(selection, [{kind: 'teacher', id: 'ana'}]);
+  assert.equal(pdfTargets(available, {mode: 'group', group: '1.ºC'}, {mode: 'current'}).length, 0);
+});
+
+test('school logo selection yields a preview and persists through configuration export and removal', async () => {
+  const { readSchoolLogo, logoPreview } = await import('../frontend/js/school-logo.mjs');
+  const { exportConfiguration, importConfiguration, readConfiguration, saveConfiguration } = await import('../frontend/js/configuration-files.mjs');
+  const data = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg==', 'base64');
+  const file = new File([data], 'colegio.png', {type: 'image/png'});
+  const config = makeConfig();
+  config.school_logo_url = '/school-logo';
+  config.school_year = '2026-27';
+  const state = createState(config);
+  const entries = new Map();
+  const storage = { getItem: entries.get.bind(entries), setItem: entries.set.bind(entries) };
+  assert.equal(logoPreview(config, state), '/school-logo');
+  state.school_logo = await readSchoolLogo(file, async logo => assert.equal(logo.name, 'colegio.png'));
+  assert.match(logoPreview(config, state), /^data:image\/png/);
+  assert.equal(importConfiguration(config, exportConfiguration(state)).school_logo.name, 'colegio.png');
+  saveConfiguration(storage, 'draft', state);
+  assert.deepEqual(createState(config, readConfiguration(storage, 'draft')).school_logo, state.school_logo);
+  state.school_logo = null;
+  saveConfiguration(storage, 'draft', state);
+  assert.equal(logoPreview(config, createState(config, readConfiguration(storage, 'draft'))), undefined);
+  assert.equal(importConfiguration(config, exportConfiguration(state)).school_logo, null);
+  await assert.rejects(readSchoolLogo(new File(['fake'], 'colegio.png', {type: 'image/png'}), async () => {}),
+    /PNG, JPG o WEBP válido/);
+  await assert.rejects(readSchoolLogo(new File(['<svg>'], 'colegio.svg', {type: 'image/svg+xml'})),
+    /PNG, JPG o WEBP válido/);
+});
+
+test('saved timetable remains accessible for export after configuration changes', async () => {
+  const { loadReview, loadExportableReview } = await import('../frontend/js/timetable-state.mjs');
+  const snapshot = {plan: {period: 'octmay', teachers: {}}, current: {assignments: [{group: '1.ºA'}]}, manualRelations: []};
+  const storage = { getItem: () => JSON.stringify(snapshot) };
+  assert.equal(loadReview(storage, {period: 'octmay', teachers: {new: {}}}), null);
+  assert.deepEqual(loadExportableReview(storage, 'octmay'), snapshot);
+});

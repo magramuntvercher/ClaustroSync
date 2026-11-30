@@ -19,6 +19,7 @@ export function createState(configuration, saved = {}) {
     period: plans[saved.period] ? saved.period : 'octmay',
     grade: 1,
     school_year: saved.school_year ?? configuration.school_year ?? '',
+    school_logo: saved.school_logo,
     teachers: saved.teachers ?? (configuration.teachers || []).map(({ id, name }) => ({
       id, name, enabled: true, tutor: '', courses: [], subjects: [], specialties: [],
       specialist_material: false, tiene_dictamen: false,
