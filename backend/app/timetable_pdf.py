@@ -14,14 +14,13 @@ from reportlab.lib.utils import ImageReader, simpleSplit
 from reportlab.pdfgen import canvas
 
 from .activity_palette import activity_palette
-from .centre_config import school_logo_path
+from .centre_config import current_school_year, school_logo_path
 from .rules import Duty, Period, Plan, Session, Subject, Teacher, teaching_slots
 from .timetable_review import availability
 
 DAYS = ("DILLUNS", "DIMARTS", "DIMECRES", "DIJOUS", "DIVENDRES")
 WIDTH, HEIGHT = landscape(A4)
 MARGIN = 32
-COLUMN = (WIDTH - 2 * MARGIN - 49) / 5
 INK = HexColor("#182f3b")
 MUTED = HexColor("#496370")
 LINE = HexColor("#d4e1e4")
@@ -45,7 +44,7 @@ class PdfSchedule(BaseModel):
 class PdfRequest(BaseModel):
     schedule: PdfSchedule
     logo_data_url: str | None = Field(default=None, max_length=700_000)
-    school_year: str = Field(min_length=1, max_length=35)
+    school_year: str = Field(default_factory=current_school_year, min_length=1, max_length=35)
     teacher_names: dict[str, str] = Field(default_factory=dict)
     role_names: dict[str, str] = Field(default_factory=dict)
     targets: list[PdfTarget] = Field(min_length=1, max_length=150)
@@ -132,53 +131,102 @@ def timetable_page(pdf, request, plan, target, slots, logo):
     is_group = target.kind == "group"
     names = request.teacher_names
     title = f"Grupo {target.id}" if is_group else names.get(target.id, target.id)
-    heading(pdf, title, plan.period, request.school_year, logo)
+    top = HEIGHT - 32
+    grid_width = WIDTH - 2 * MARGIN
+    time_width = 106
+    day_width = (grid_width - time_width) / 5
+    split = grid_width * 0.47
+    rectangle(pdf, MARGIN, top, split, 65, white)
+    rectangle(pdf, MARGIN + split, top, grid_width - split, 65, white)
+    period = "OCTUBRE – MAYO" if plan.period == Period.OCTOBER_MAY else "SETEMBRE – JUNY"
+    label(pdf, period, MARGIN + 12, top - 25, size=17, bold=True)
+    label(pdf, f"Curs {request.school_year}", MARGIN + 12, top - 47, size=13, bold=True)
+    block(pdf, title, MARGIN + split + 12, top - 36, grid_width - split - 105, max_lines=1, size=17, bold=True)
+    if logo is not None:
+        pdf.drawImage(logo, WIDTH - MARGIN - 87, top - 57, 78, 50,
+                      preserveAspectRatio=True, anchor="c", mask="auto")
+    top -= 65
+    rectangle(pdf, MARGIN, top, time_width, 26, white)
+    label(pdf, "Sessió", MARGIN + 8, top - 17, bold=True)
+    for index, day in enumerate(DAYS):
+        x = MARGIN + time_width + index * day_width
+        rectangle(pdf, x, top, day_width, 26, white)
+        label(pdf, day, x + 8, top - 17, bold=True)
+    top -= 26
+
     assigned = {
         row.slot: row for row in request.schedule.assignments
         if row.slot in slots and (row.group if is_group else row.teacher) == target.id
     }
-    top = HEIGHT - 99
-    rectangle(pdf, MARGIN, top, 49, 24, HexColor("#edf4f4"))
-    label(pdf, "FRANJA", MARGIN + 5, top - 15, size=8, bold=True)
-    for i, day in enumerate(DAYS):
-        x = MARGIN + 49 + i * COLUMN
-        rectangle(pdf, x, top, COLUMN, 24, HexColor("#edf4f4"))
-        label(pdf, day, x + 8, top - 15, size=9, bold=True)
-    top -= 24
+    by_day = {day: [(slot, interval) for slot, interval in slots.items() if slot.day == day]
+              for day in range(1, 6)}
     palette = activity_palette()
-    maximum = max(slot.number for slot in slots)
-    lookup = {(slot.day, slot.number): slot for slot in slots}
     weekly = Counter()
-    for number in range(1, maximum + 1):
-        if number == 3:
-            rectangle(pdf, MARGIN, top, WIDTH - 2 * MARGIN, 16, HexColor(palette["Patio"]))
-            label(pdf, "PATI   10:15–10:45", MARGIN + 6, top - 11, size=8, color=MUTED)
-            top -= 16
-        height = 40
-        rectangle(pdf, MARGIN, top, 49, height, HexColor("#f4f7f7"))
-        label(pdf, f"S{number}", MARGIN + 7, top - 23, size=9, bold=True)
-        for day in range(1, 6):
-            x = MARGIN + 49 + (day - 1) * COLUMN
-            slot = lookup.get((day, number))
-            row = assigned.get(slot)
-            rectangle(pdf, x, top, COLUMN, height, HexColor(palette.get(row.activity, "#f4f7f7")) if row else white)
-            if slot is None:
-                label(pdf, "—", x + 6, top - 24, size=8, color=MUTED)
+    unavailable = HexColor("#f5b844")
+    recess = HexColor("#83c4eb")
+
+    def interval_label(interval):
+        return f"{interval.start:%H:%M}–{interval.end:%H:%M}"
+
+    def cell(x, y, height, item, *, mark_time=False):
+        if item is None:
+            rectangle(pdf, x, y, day_width, height, unavailable)
+            return
+        slot, interval = item
+        row = assigned.get(slot)
+        rectangle(pdf, x, y, day_width, height, HexColor(palette.get(row.activity, "#f4f7f7")) if row else white)
+        if mark_time:
+            label(pdf, f"{interval_label(interval)} · {interval.minutes} min", x + 6, y - 10, size=7, color=MUTED)
+        if row:
+            name = activity_name(row, request.role_names)
+            if row.activity != Duty.BLOCK:
+                weekly[name] += interval.minutes
+            block(pdf, name, x + 6, y - (20 if mark_time else 15), day_width - 12, max_lines=1, bold=True)
+            detail = names.get(row.teacher, row.teacher or "") if is_group else (row.group or "")
+            if detail:
+                block(pdf, detail, x + 6, y - (30 if mark_time else 27), day_width - 12, max_lines=1)
+        elif not is_group:
+            label(pdf, "Hueco libre", x + 6, y - (23 if mark_time else 18), size=8, color=MUTED)
+
+    mornings = {day: [item for item in entries if item[1].start.hour < 14] for day, entries in by_day.items()}
+    for index in range(max(map(len, mornings.values()))):
+        if index == 2:
+            rectangle(pdf, MARGIN, top, time_width, 20, white)
+            label(pdf, "PATI", MARGIN + 8, top - 14, size=9, bold=True)
+            for day in by_day:
+                rectangle(pdf, MARGIN + time_width + (day - 1) * day_width, top, day_width, 20, recess)
+            top -= 20
+        reference = next(entries[index][1] for entries in mornings.values() if len(entries) > index)
+        rectangle(pdf, MARGIN, top, time_width, 33, white)
+        label(pdf, interval_label(reference), MARGIN + 8, top - 20, size=9, bold=True)
+        for day, entries in mornings.items():
+            cell(MARGIN + time_width + (day - 1) * day_width, top, 33,
+                 entries[index] if len(entries) > index else None)
+        top -= 33
+
+    afternoons = {day: [item for item in entries if item[1].start.hour >= 14] for day, entries in by_day.items()}
+    reference = next((entries for entries in afternoons.values() if entries), None)
+    if reference:
+        top -= 13
+        height = 114
+        for index, (_, interval) in enumerate(reference):
+            y = top - index * height / len(reference)
+            rectangle(pdf, MARGIN, y, time_width, height / len(reference), white)
+            label(pdf, interval_label(interval), MARGIN + 8, y - 27, size=9, bold=True)
+        for day, entries in afternoons.items():
+            x = MARGIN + time_width + (day - 1) * day_width
+            if not entries:
+                cell(x, top, height, None)
                 continue
-            interval = slots[slot]
-            label(pdf, f"{interval.start:%H:%M}–{interval.end:%H:%M}  ·  {interval.minutes} min",
-                  x + 6, top - 10, size=7, color=MUTED)
-            if row:
-                name = activity_name(row, request.role_names)
-                if row.activity != Duty.BLOCK:
-                    weekly[name] += interval.minutes
-                block(pdf, name, x + 6, top - 21, COLUMN - 12, max_lines=1, bold=True)
-                detail = names.get(row.teacher, row.teacher or "") if is_group else (row.group or "")
-                if detail:
-                    block(pdf, detail, x + 6, top - 32, COLUMN - 12, max_lines=1)
-            elif not is_group:
-                label(pdf, "Hueco libre", x + 6, top - 24, size=8, color=MUTED)
+            row_height = height / len(entries)
+            for index, item in enumerate(entries):
+                cell(x, top - index * row_height, row_height, item, mark_time=len(entries) != len(reference))
         top -= height
+        thursday = ", ".join(interval_label(interval) for _, interval in afternoons[4])
+        if thursday:
+            label(pdf, f"Dijous de vesprada: {thursday}", MARGIN, top - 12, size=8, color=MUTED)
+            top -= 16
+
     total = sum(weekly.values())
     pending = sum(row.slot is None and (row.group if is_group else row.teacher) == target.id
                   for row in request.schedule.assignments)

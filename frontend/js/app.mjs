@@ -465,6 +465,12 @@ document.addEventListener('click', event => {
     filters.grade = filters.teacher = filters.subject = '';
     return navigate(coverageStep);
   }
+  if (action === 'school-year-auto') {
+    state.school_year = config.school_year;
+    state.school_year_auto = true;
+    saveConfiguration(storage, storageKey, state);
+    return render();
+  }
   if (action === 'export-config') return downloadConfiguration();
   if (action === 'reset-config') return resetToDefaults();
   if (action === 'edit-teacher-locks') {
@@ -600,6 +606,7 @@ document.addEventListener('change', event => {
     case 'pdf-year':
       if (value.trim()) {
         state.school_year = value.trim();
+        state.school_year_auto = false;
         saveConfiguration(storage, storageKey, state);
       }
       input.value = state.school_year;

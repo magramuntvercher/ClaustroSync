@@ -351,3 +351,10 @@ test('partial timetable includes only confirmed relations and their scheduling c
   assert.equal(partialTimetablePlan({...plan, curriculum: [plan.curriculum[0]]}), null);
   assert.equal(plan.curriculum.length, 3);
 });
+
+test('automatic school year rolls forward while a deliberate override stays in place', () => {
+  const config = {...makeConfig(), school_year: '2028-29'};
+  assert.equal(createState(config, {school_year: '2026-27'}).school_year, '2028-29');
+  assert.equal(createState(config, {school_year: '2027-28', school_year_auto: true}).school_year, '2028-29');
+  assert.equal(createState(config, {school_year: '2026-27', school_year_auto: false}).school_year, '2026-27');
+});

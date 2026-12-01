@@ -33,6 +33,7 @@ export function periodView(config, state) {
   <section class="panel"><div class="panel-head centre-header">
     <label>Curso escolar <input type="text" aria-label="Curso escolar" data-field="school-year"
       maxlength="35" value="${esc(state.school_year)}" required></label>
+    <button class="text-button" data-action="school-year-auto" ${state.school_year_auto ? 'disabled' : ''}>Usar curso actual</button>
   </div></section>
   <section class="panel allocation-panel"><h2>Logo del centro</h2>
     <div class="allocation-actions">

@@ -216,3 +216,33 @@ def test_pdf_has_no_logo_when_removed_and_rejects_mismatched_format(monkeypatch,
     invalid = request.model_copy(update={"logo_data_url": "data:image/svg+xml;base64,PHN2Zz4="})
     with pytest.raises(ValueError, match="PNG, JPEG o WEBP"):
         export_pdf(invalid)
+
+
+@pytest.mark.parametrize(("day", "expected"), [
+    ("2026-08-31", "2025-26"), ("2026-09-01", "2026-27"),
+    ("2027-01-15", "2026-27"), ("2099-12-01", "2099-00"),
+])
+def test_school_year_changes_in_september(day, expected):
+    from datetime import date
+
+    from backend.app.centre_config import current_school_year
+
+    assert current_school_year(date.fromisoformat(day)) == expected
+
+
+def test_october_template_prints_thursday_afternoon_and_course(monkeypatch):
+    from reportlab.pdfgen.canvas import Canvas
+
+    found = []
+    draw = Canvas.drawString
+
+    def capture(canvas, x, y, value, *args, **kwargs):
+        found.append(value)
+        return draw(canvas, x, y, value, *args, **kwargs)
+
+    monkeypatch.setattr(Canvas, "drawString", capture)
+    request = PdfRequest(schedule=scenario().model_dump(), school_year="2030-31",
+                         targets=[PdfTarget(kind="group", id=A)])
+    export_pdf(request)
+    assert {"Curs 2030-31", "DILLUNS", "DIVENDRES", "PATI"} <= set(found)
+    assert "Dijous de vesprada: 14:45–15:25, 15:25–16:05, 16:05–16:45" in found

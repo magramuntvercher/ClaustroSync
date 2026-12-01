@@ -155,7 +155,9 @@ def test_initial_configuration_has_school_roster_and_separate_duplicate_ids():
 
     config = editor_configuration()
     staff = config["teachers"]
-    assert config["school_year"] == "2026-27"
+    from backend.app.centre_config import current_school_year
+
+    assert config["school_year"] == current_school_year()
     assert len(staff) == len({teacher["id"] for teacher in staff}) == 29
     assert staff[0]["name"] == "Mario A."
     assert staff[-1]["name"] == "Pablo V."

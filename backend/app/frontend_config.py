@@ -1,7 +1,7 @@
 """Read-only configuration for the scheduling editor."""
 
 from .activity_palette import activity_palette
-from .centre_config import load_centre_defaults, school_logo_path
+from .centre_config import current_school_year, load_centre_defaults, school_logo_path
 from .curriculum_config import load_weekly_sessions
 from .rules import GROUPS, SPECIALIST_SUBJECTS, Period, Subject, official_weekly_minutes, teaching_slots
 
@@ -34,7 +34,7 @@ def editor_configuration():
             },
         }
     return {
-        "school_year": centre["school_year"],
+        "school_year": current_school_year(),
         "school_logo_url": "/school-logo" if school_logo_path() is not None else None,
         "teachers": [{"id": ident, "name": name} for ident, name in centre["teachers"].items()],
         "activity_palette": activity_palette(),

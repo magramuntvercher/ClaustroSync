@@ -15,10 +15,14 @@ export function createState(configuration, saved = {}) {
         .map(row => ({ group: row.group, subject: row.subject, teacher: row.teachers[0], source: 'manual' })),
     };
   }
+  // Legacy drafts stored the old default as an ordinary value.
+  const automaticYear = !saved.school_year ||
+    (saved.school_year_auto ?? (saved.school_year === '2026-27'));
   return {
     period: plans[saved.period] ? saved.period : 'octmay',
     grade: 1,
-    school_year: saved.school_year ?? configuration.school_year ?? '',
+    school_year: automaticYear ? configuration.school_year ?? '' : saved.school_year,
+    school_year_auto: automaticYear,
     school_logo: saved.school_logo,
     teachers: saved.teachers ?? (configuration.teachers || []).map(({ id, name }) => ({
       id, name, enabled: true, tutor: '', courses: [], subjects: [], specialties: [],

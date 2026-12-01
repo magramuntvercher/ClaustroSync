@@ -11,7 +11,7 @@ const unique = values => new Set(values).size === values.length;
 
 export function exportConfiguration(state) {
   return JSON.stringify({
-    version: 1, period: state.period, school_year: state.school_year, school_logo: state.school_logo, teachers: state.teachers, plans: state.plans,
+    version: 1, period: state.period, school_year: state.school_year, school_year_auto: state.school_year_auto, school_logo: state.school_logo, teachers: state.teachers, plans: state.plans,
   }, null, 2);
 }
 
@@ -20,6 +20,7 @@ export function importConfiguration(configuration, text) {
   const invalid = () => { throw new Error('El archivo no contiene una configuración compatible de ClaustroSync.'); };
   if (!record(data) || data.version !== 1 || !record(data.plans)
       || !Object.keys(configuration.periods).includes(data.period)) invalid();
+  if (data.school_year_auto !== undefined && typeof data.school_year_auto !== 'boolean') invalid();
   if (data.school_year !== undefined && (typeof data.school_year !== 'string'
       || data.school_year.length > 35 || (configuration.school_year && !data.school_year.trim()))) invalid();
   if (data.school_logo != null && !validSchoolLogo(data.school_logo)) invalid();
